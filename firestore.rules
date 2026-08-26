@@ -1,0 +1,117 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'name', 'className', 'studyYear', 'createdAt']) &&
+        data.id is string && isValidId(data.id) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 150 &&
+        data.className is string && data.className.size() > 0 && data.className.size() <= 50 &&
+        data.studyYear is string && data.studyYear.size() > 0 && data.studyYear.size() <= 50 &&
+        data.createdAt is string && data.createdAt.size() <= 50 &&
+        (!('studentIdNumber' in data) || (data.studentIdNumber is string && data.studentIdNumber.size() <= 50));
+    }
+
+    function isValidPenaltyType(data) {
+      return data.keys().hasAll(['id', 'nameBm', 'nameEn', 'severity']) &&
+        data.id is string && isValidId(data.id) &&
+        data.nameBm is string && data.nameBm.size() > 0 && data.nameBm.size() <= 150 &&
+        data.nameEn is string && data.nameEn.size() > 0 && data.nameEn.size() <= 150 &&
+        (data.severity == 'low' || data.severity == 'medium' || data.severity == 'high') &&
+        (!('demeritPoints' in data) || (data.demeritPoints is number && data.demeritPoints >= 0 && data.demeritPoints <= 100)) &&
+        (!('descriptionBm' in data) || (data.descriptionBm is string && data.descriptionBm.size() <= 500)) &&
+        (!('descriptionEn' in data) || (data.descriptionEn is string && data.descriptionEn.size() <= 500));
+    }
+
+    function isValidPenaltyRecord(data) {
+      return data.keys().hasAll(['id', 'studentId', 'studentName', 'studentClass', 'studentYear', 'date', 'items', 'totalCount', 'createdAt']) &&
+        data.id is string && isValidId(data.id) &&
+        data.studentId is string && isValidId(data.studentId) &&
+        data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 150 &&
+        data.studentClass is string && data.studentClass.size() > 0 && data.studentClass.size() <= 50 &&
+        data.studentYear is string && data.studentYear.size() > 0 && data.studentYear.size() <= 50 &&
+        data.date is string && data.date.size() <= 20 &&
+        data.items is list && data.items.size() > 0 && data.items.size() <= 50 &&
+        data.totalCount is number && data.totalCount > 0 &&
+        data.createdAt is string && data.createdAt.size() <= 50 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('prefectName' in data) || (data.prefectName is string && data.prefectName.size() <= 100)) &&
+        (!('session' in data) || (data.session is string && data.session.size() <= 30));
+    }
+
+    function isValidDisciplinaryAction(data) {
+      return data.keys().hasAll(['id', 'studentId', 'studentName', 'date', 'actionTypeBm', 'actionTypeEn', 'officerName', 'notes', 'status', 'createdAt']) &&
+        data.id is string && isValidId(data.id) &&
+        data.studentId is string && isValidId(data.studentId) &&
+        data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 150 &&
+        data.date is string && data.date.size() <= 20 &&
+        data.actionTypeBm is string && data.actionTypeBm.size() > 0 && data.actionTypeBm.size() <= 150 &&
+        data.actionTypeEn is string && data.actionTypeEn.size() > 0 && data.actionTypeEn.size() <= 150 &&
+        data.officerName is string && data.officerName.size() > 0 && data.officerName.size() <= 100 &&
+        data.notes is string && data.notes.size() <= 1000 &&
+        (data.status == 'pending' || data.status == 'resolved' || data.status == 'monitoring') &&
+        data.createdAt is string && data.createdAt.size() <= 50;
+    }
+
+    function isValidAuthSettings(data) {
+      return data.keys().hasAll(['adminPassword', 'prefectPassword', 'updatedAt']) &&
+        data.adminPassword is string && data.adminPassword.size() > 0 && data.adminPassword.size() <= 100 &&
+        data.prefectPassword is string && data.prefectPassword.size() > 0 && data.prefectPassword.size() <= 100 &&
+        data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Students Collection
+    match /students/{studentId} {
+      allow read: if true;
+      allow create: if isValidId(studentId) && isValidStudent(incoming()) && incoming().id == studentId;
+      allow update: if isValidId(studentId) && isValidStudent(incoming()) && incoming().id == studentId;
+      allow delete: if isValidId(studentId);
+    }
+
+    // Penalty Types Collection
+    match /penaltyTypes/{typeId} {
+      allow read: if true;
+      allow create: if isValidId(typeId) && isValidPenaltyType(incoming()) && incoming().id == typeId;
+      allow update: if isValidId(typeId) && isValidPenaltyType(incoming()) && incoming().id == typeId;
+      allow delete: if isValidId(typeId);
+    }
+
+    // Penalty Records Collection
+    match /penaltyRecords/{recordId} {
+      allow read: if true;
+      allow create: if isValidId(recordId) && isValidPenaltyRecord(incoming()) && incoming().id == recordId;
+      allow update: if isValidId(recordId) && isValidPenaltyRecord(incoming()) && incoming().id == recordId;
+      allow delete: if isValidId(recordId);
+    }
+
+    // Disciplinary Actions Collection
+    match /disciplinaryActions/{actionId} {
+      allow read: if true;
+      allow create: if isValidId(actionId) && isValidDisciplinaryAction(incoming()) && incoming().id == actionId;
+      allow update: if isValidId(actionId) && isValidDisciplinaryAction(incoming()) && incoming().id == actionId;
+      allow delete: if isValidId(actionId);
+    }
+
+    // System Config & Authentication Settings Collection
+    match /systemConfig/{configId} {
+      allow read: if true;
+      allow create: if isValidId(configId) && isValidAuthSettings(incoming());
+      allow update: if isValidId(configId) && isValidAuthSettings(incoming());
+      allow delete: if isValidId(configId);
+    }
+  }
+}

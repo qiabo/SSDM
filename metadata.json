@@ -1,0 +1,6 @@
+{
+  "name": "Sistem Disiplin & Kesalahan Pelajar",
+  "description": "Prefect Disciplinary & Compliance System - Sistem Pengurusan Disiplin & Kesalahan Pelajar Sekolah",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

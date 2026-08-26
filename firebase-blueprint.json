@@ -1,0 +1,244 @@
+{
+  "entities": {
+    "Student": {
+      "title": "Student",
+      "description": "Registered student namelist entry",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique student identifier"
+        },
+        "name": {
+          "type": "string",
+          "description": "Full student name",
+          "maxLength": 150
+        },
+        "className": {
+          "type": "string",
+          "description": "Class name (e.g. S51, 5 Amanah)",
+          "maxLength": 50
+        },
+        "studyYear": {
+          "type": "string",
+          "description": "Academic year or form level (e.g. Tingkatan 5)",
+          "maxLength": 50
+        },
+        "studentIdNumber": {
+          "type": "string",
+          "description": "Optional matriculation or identity registry number",
+          "maxLength": 50
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp in ISO format"
+        }
+      },
+      "required": ["id", "name", "className", "studyYear", "createdAt"]
+    },
+    "PenaltyType": {
+      "title": "PenaltyType",
+      "description": "Disciplinary offence category and severity level",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique penalty type identifier"
+        },
+        "nameBm": {
+          "type": "string",
+          "description": "Offence title in Bahasa Malaysia",
+          "maxLength": 150
+        },
+        "nameEn": {
+          "type": "string",
+          "description": "Offence title in English",
+          "maxLength": 150
+        },
+        "descriptionBm": {
+          "type": "string",
+          "description": "Description in Bahasa Malaysia",
+          "maxLength": 500
+        },
+        "descriptionEn": {
+          "type": "string",
+          "description": "Description in English",
+          "maxLength": 500
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "description": "Severity grading level"
+        },
+        "demeritPoints": {
+          "type": "number",
+          "description": "Optional demerit point deduction value"
+        }
+      },
+      "required": ["id", "nameBm", "nameEn", "severity"]
+    },
+    "PenaltyRecord": {
+      "title": "PenaltyRecord",
+      "description": "Recorded infraction instance for a student",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique record identifier"
+        },
+        "studentId": {
+          "type": "string",
+          "description": "Identifier of the student"
+        },
+        "studentName": {
+          "type": "string",
+          "description": "Student full name snapshot",
+          "maxLength": 150
+        },
+        "studentClass": {
+          "type": "string",
+          "description": "Student class snapshot",
+          "maxLength": 50
+        },
+        "studentYear": {
+          "type": "string",
+          "description": "Student form/grade level snapshot",
+          "maxLength": 50
+        },
+        "date": {
+          "type": "string",
+          "description": "Date of the offence in YYYY-MM-DD format",
+          "maxLength": 12
+        },
+        "items": {
+          "type": "array",
+          "description": "List of infraction items in this record"
+        },
+        "totalCount": {
+          "type": "number",
+          "description": "Total count of offenses in this log"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Additional notes and observations",
+          "maxLength": 1000
+        },
+        "prefectName": {
+          "type": "string",
+          "description": "Name of recording prefect or teacher",
+          "maxLength": 100
+        },
+        "session": {
+          "type": "string",
+          "description": "Morning or Afternoon school session",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp in ISO format"
+        }
+      },
+      "required": ["id", "studentId", "studentName", "studentClass", "studentYear", "date", "items", "totalCount", "createdAt"]
+    },
+    "DisciplinaryAction": {
+      "title": "DisciplinaryAction",
+      "description": "Follow-up action taken for repeated offences",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique disciplinary action identifier"
+        },
+        "studentId": {
+          "type": "string",
+          "description": "Identifier of the student"
+        },
+        "studentName": {
+          "type": "string",
+          "description": "Student full name snapshot",
+          "maxLength": 150
+        },
+        "date": {
+          "type": "string",
+          "description": "Date action was recorded in YYYY-MM-DD format",
+          "maxLength": 12
+        },
+        "actionTypeBm": {
+          "type": "string",
+          "description": "Action type title in BM",
+          "maxLength": 150
+        },
+        "actionTypeEn": {
+          "type": "string",
+          "description": "Action type title in EN",
+          "maxLength": 150
+        },
+        "officerName": {
+          "type": "string",
+          "description": "Officer/Teacher in charge",
+          "maxLength": 100
+        },
+        "notes": {
+          "type": "string",
+          "description": "Follow-up notes or decisions",
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "resolved", "monitoring"],
+          "description": "Action resolution status"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp in ISO format"
+        }
+      },
+      "required": ["id", "studentId", "studentName", "date", "actionTypeBm", "actionTypeEn", "officerName", "notes", "status", "createdAt"]
+    },
+    "AuthSettings": {
+      "title": "AuthSettings",
+      "description": "System password credentials for Admin and Office-Bearing Prefects",
+      "type": "object",
+      "properties": {
+        "adminPassword": {
+          "type": "string",
+          "description": "Admin access password",
+          "maxLength": 100
+        },
+        "prefectPassword": {
+          "type": "string",
+          "description": "Pengawas Pemegang Jawatan access password",
+          "maxLength": 100
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last updated timestamp in ISO format",
+          "maxLength": 50
+        }
+      },
+      "required": ["adminPassword", "prefectPassword", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/students/{studentId}": {
+      "schema": "Student",
+      "description": "Registered students namelist collection"
+    },
+    "/penaltyTypes/{typeId}": {
+      "schema": "PenaltyType",
+      "description": "Configurable discipline penalty types collection"
+    },
+    "/penaltyRecords/{recordId}": {
+      "schema": "PenaltyRecord",
+      "description": "Recorded offences collection"
+    },
+    "/disciplinaryActions/{actionId}": {
+      "schema": "DisciplinaryAction",
+      "description": "Disciplinary actions collection"
+    },
+    "/systemConfig/{configId}": {
+      "schema": "AuthSettings",
+      "description": "System configuration and authentication settings collection"
+    }
+  }
+}
