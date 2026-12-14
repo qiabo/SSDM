@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { PenaltyRecord, Language } from '../types';
 import {
@@ -7,10 +7,14 @@ import {
   Download,
   FileText,
   Calendar,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   Settings2,
   CheckCircle2,
   AlertTriangle,
   Info,
+  Sparkles,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -18,8 +22,8 @@ import autoTable from 'jspdf-autotable';
 interface MonthlyReportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  initialMonthIndex: number; // 0-11
-  initialYear: number;
+  initialMonthIndex?: number; // 0-11
+  initialYear?: number;
 }
 
 const MONTH_NAMES_BM = [
@@ -35,6 +39,21 @@ const MONTH_NAMES_BM = [
   'OKTOBER',
   'NOVEMBER',
   'DISEMBER',
+];
+
+const MONTH_NAMES_SHORT = [
+  'JAN',
+  'FEB',
+  'MAC',
+  'APR',
+  'MEI',
+  'JUN',
+  'JUL',
+  'OGOS',
+  'SEP',
+  'OKT',
+  'NOV',
+  'DIS',
 ];
 
 const SIGNATORIES_STORAGE_KEY = 'sistem_disiplin_report_signatories_v1';
@@ -143,17 +162,141 @@ function toMalayOffence(
   return upper || 'TIDAK MEMATUHI PERATURAN SEKOLAH';
 }
 
+/**
+ * Normalizes and maps any offence name to its canonical descriptive phrase in formal Bahasa Melayu
+ * for the SSDM summary bullet section (e.g., "tidak memakai smartkad", "berambut tidak mengikut peraturan").
+ * Consolidates all variations (e.g. rambut panjang, rambut berfesyen, rambut berwarna) into the single
+ * unified category so each unique offence appears EXACTLY ONCE with the full consolidated total count.
+ */
+export function getCanonicalOffencePhrase(offenceName: string): string {
+  const lower = (offenceName || '').toLowerCase().trim();
+
+  if (lower.includes('smart')) {
+    return 'tidak memakai smartkad';
+  }
+  if (
+    lower.includes('tag nama') ||
+    lower.includes('tali leher') ||
+    lower.includes('lencana') ||
+    lower.includes('tie') ||
+    lower.includes('badge')
+  ) {
+    return 'tidak memakai tag nama / tali leher';
+  }
+  if (
+    lower.includes('pakaian') ||
+    lower.includes('seragam') ||
+    lower.includes('uniform')
+  ) {
+    return 'berpakaian tidak mengikut peraturan sekolah';
+  }
+  if (lower.includes('stoking') || lower.includes('stok') || lower.includes('sock')) {
+    return 'memakai stoking salah warna';
+  }
+  if (lower.includes('lewat') || lower.includes('late') || lower.includes('datang')) {
+    return 'datang lewat ke sekolah';
+  }
+  if (lower.includes('ponteng') || lower.includes('skip') || lower.includes('truan')) {
+    return 'ponteng kelas / perhimpunan';
+  }
+  if (
+    lower.includes('larangan') ||
+    lower.includes('barang') ||
+    lower.includes('prohibited') ||
+    lower.includes('banned')
+  ) {
+    return 'membawa barangan larangan';
+  }
+  if (lower.includes('rambut') || lower.includes('hair')) {
+    return 'berambut tidak mengikut peraturan';
+  }
+  if (
+    lower.includes('telefon') ||
+    lower.includes('phone') ||
+    lower.includes('handphone') ||
+    lower.includes('peranti')
+  ) {
+    return 'menggunakan telefon tanpa kebenaran';
+  }
+  if (
+    lower.includes('keluar kawasan') ||
+    lower.includes('leaving') ||
+    lower.includes('pagar')
+  ) {
+    return 'keluar kawasan sekolah tanpa izin';
+  }
+  if (
+    lower.includes('vape') ||
+    lower.includes('rokok') ||
+    lower.includes('smok') ||
+    lower.includes('merokok') ||
+    lower.includes('tembakau')
+  ) {
+    return 'terlibat dengan vape / merokok';
+  }
+  if (lower.includes('kuku')) {
+    return 'melakukan kesalahan kuku panjang';
+  }
+  if (lower.includes('kasut') || lower.includes('shoe')) {
+    return 'memakai kasut tidak mengikut peraturan';
+  }
+  if (
+    lower.includes('general') ||
+    lower.includes('tidak mematuhi') ||
+    lower.includes('peraturan sekolah')
+  ) {
+    return 'tidak mematuhi peraturan sekolah';
+  }
+
+  // Clean any prefix like "melakukan kesalahan" or "kesalahan" to avoid repetition
+  let cleaned = lower;
+  if (cleaned.startsWith('melakukan kesalahan ')) {
+    cleaned = cleaned.replace('melakukan kesalahan ', '').trim();
+  } else if (cleaned.startsWith('kesalahan ')) {
+    cleaned = cleaned.replace('kesalahan ', '').trim();
+  }
+
+  return `melakukan kesalahan ${cleaned}`;
+}
+
 export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
   isOpen,
   onClose,
-  initialMonthIndex,
-  initialYear,
+  initialMonthIndex = new Date().getMonth(),
+  initialYear = new Date().getFullYear(),
 }) => {
   const { penaltyRecords, students, penaltyTypes, language } = useApp();
 
   const [selectedMonth, setSelectedMonth] = useState<number>(initialMonthIndex);
   const [selectedYear, setSelectedYear] = useState<number>(initialYear);
   const [showSignatorySettings, setShowSignatorySettings] = useState<boolean>(false);
+
+  // Synchronize state whenever modal opens or props change
+  useEffect(() => {
+    if (isOpen) {
+      if (typeof initialMonthIndex === 'number' && initialMonthIndex >= 0 && initialMonthIndex < 12) {
+        setSelectedMonth(initialMonthIndex);
+      }
+      if (typeof initialYear === 'number' && initialYear > 2000) {
+        setSelectedYear(initialYear);
+      }
+    }
+  }, [isOpen, initialMonthIndex, initialYear]);
+
+  // All years found in penalty records plus standard academic span
+  const availableYears = useMemo(() => {
+    const currentYr = new Date().getFullYear();
+    const yearsSet = new Set<number>([2024, 2025, 2026, 2027, 2028, currentYr]);
+    penaltyRecords.forEach((rec) => {
+      if (rec.date) {
+        const y = parseInt(rec.date.split('-')[0], 10);
+        if (!isNaN(y) && y >= 2000 && y <= 2100) {
+          yearsSet.add(y);
+        }
+      }
+    });
+    return Array.from(yearsSet).sort((a, b) => b - a);
+  }, [penaltyRecords]);
 
   // Signatory state with localStorage persistence
   const [signatories, setSignatories] = useState<{
@@ -205,7 +348,7 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
   const { monthNameUpper, startDateStr, endDateStr, lastDayNum } = useMemo(() => {
     const m = selectedMonth;
     const y = selectedYear;
-    const name = MONTH_NAMES_BM[m] || 'JUN';
+    const name = MONTH_NAMES_BM[m] || 'JANUARI';
     const lastDay = new Date(y, m + 1, 0).getDate();
     return {
       monthNameUpper: name,
@@ -215,6 +358,90 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
     };
   }, [selectedMonth, selectedYear]);
 
+  // Count of deduplicated offences for each of the 12 months in selectedYear
+  const monthOffenceCounts = useMemo(() => {
+    const counts = Array(12).fill(0);
+    const studentDateMapByMonth: Array<Map<string, Set<string>>> = Array.from(
+      { length: 12 },
+      () => new Map()
+    );
+
+    penaltyRecords.forEach((rec) => {
+      if (!rec.date) return;
+      const parts = rec.date.split('-');
+      if (parts.length >= 2) {
+        const rYear = parseInt(parts[0], 10);
+        const rMonth = parseInt(parts[1], 10) - 1;
+        if (rYear === selectedYear && rMonth >= 0 && rMonth < 12) {
+          const key = `${rec.studentId}__${rec.date}`;
+          const monthMap = studentDateMapByMonth[rMonth];
+          let offenceSet = monthMap.get(key);
+          if (!offenceSet) {
+            offenceSet = new Set<string>();
+            monthMap.set(key, offenceSet);
+          }
+
+          if (Array.isArray(rec.items) && rec.items.length > 0) {
+            rec.items.forEach((it) => {
+              const malayOffenceUpper = toMalayOffence(
+                it.typeName,
+                it.typeId,
+                penaltyTypes
+              );
+              offenceSet!.add(malayOffenceUpper);
+            });
+          } else if (Number(rec.totalCount) > 0 || rec.notes) {
+            offenceSet.add('TIDAK MEMATUHI PERATURAN SEKOLAH');
+          }
+        }
+      }
+    });
+
+    studentDateMapByMonth.forEach((monthMap, mIdx) => {
+      let total = 0;
+      monthMap.forEach((offenceSet) => {
+        total += offenceSet.size;
+      });
+      counts[mIdx] = total;
+    });
+
+    return counts;
+  }, [penaltyRecords, selectedYear, penaltyTypes]);
+
+  // Quick navigation: list of months in this year that have records
+  const monthsWithRecords = useMemo(() => {
+    return MONTH_NAMES_BM.map((name, idx) => ({
+      index: idx,
+      name,
+      shortName: MONTH_NAMES_SHORT[idx],
+      count: monthOffenceCounts[idx],
+    })).filter((m) => m.count > 0);
+  }, [monthOffenceCounts]);
+
+  const handlePrevMonth = () => {
+    if (selectedMonth === 0) {
+      setSelectedMonth(11);
+      setSelectedYear((y) => y - 1);
+    } else {
+      setSelectedMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (selectedMonth === 11) {
+      setSelectedMonth(0);
+      setSelectedYear((y) => y + 1);
+    } else {
+      setSelectedMonth((m) => m + 1);
+    }
+  };
+
+  const handleSetCurrentMonth = () => {
+    const now = new Date();
+    setSelectedMonth(now.getMonth());
+    setSelectedYear(now.getFullYear());
+  };
+
   // Valid students map
   const validStudentMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -223,8 +450,13 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
   }, [students]);
 
   // Extract all offence entries for the selected month
+  // Rule: When in the same day, there are two same penalty for a student, only count as one
   const monthlyOffenceRows = useMemo(() => {
-    const rows: Array<{ studentName: string; offenceName: string; typeId: string }> = [];
+    // Group records by studentId and date: key = `${rec.studentId}__${rec.date}`
+    const studentDateMap = new Map<
+      string,
+      { studentName: string; offenceTypes: Map<string, string> }
+    >();
 
     penaltyRecords.forEach((rec) => {
       if (!rec.date) return;
@@ -240,34 +472,46 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
             'PELAJAR'
           ).toUpperCase();
 
+          const key = `${rec.studentId}__${rec.date}`;
+          const entry = studentDateMap.get(key) || {
+            studentName,
+            offenceTypes: new Map<string, string>(), // offenceName -> typeId
+          };
+
           if (Array.isArray(rec.items) && rec.items.length > 0) {
             rec.items.forEach((it) => {
-              const count = Number(it.count) || 1;
               const malayOffenceUpper = toMalayOffence(
                 it.typeName,
                 it.typeId,
                 penaltyTypes
               );
-              for (let i = 0; i < count; i++) {
-                rows.push({
-                  studentName,
-                  offenceName: malayOffenceUpper,
-                  typeId: it.typeId,
-                });
+              // Only count as one if the same penalty occurred on the same day for this student
+              if (!entry.offenceTypes.has(malayOffenceUpper)) {
+                entry.offenceTypes.set(malayOffenceUpper, it.typeId || 'general');
               }
             });
-          } else if (Number(rec.totalCount) > 0) {
-            const count = Number(rec.totalCount) || 1;
-            for (let i = 0; i < count; i++) {
-              rows.push({
-                studentName,
-                offenceName: 'TIDAK MEMATUHI PERATURAN SEKOLAH',
-                typeId: 'general',
-              });
+          } else if (Number(rec.totalCount) > 0 || rec.notes) {
+            const fallbackName = 'TIDAK MEMATUHI PERATURAN SEKOLAH';
+            if (!entry.offenceTypes.has(fallbackName)) {
+              entry.offenceTypes.set(fallbackName, 'general');
             }
           }
+
+          studentDateMap.set(key, entry);
         }
       }
+    });
+
+    const rows: Array<{ studentName: string; offenceName: string; typeId: string }> = [];
+
+    studentDateMap.forEach((entry) => {
+      entry.offenceTypes.forEach((typeId, offenceName) => {
+        rows.push({
+          studentName: entry.studentName,
+          offenceName,
+          typeId,
+        });
+      });
     });
 
     // Group logically by offence type (as seen in the standard format)
@@ -292,56 +536,31 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
     return rows;
   }, [penaltyRecords, selectedYear, selectedMonth, validStudentMap, penaltyTypes]);
 
-  // Aggregate summary counts by category for SSDM bullet list (All in 100% Bahasa Melayu)
+  // Aggregate summary counts strictly by canonical offence category so that:
+  // EXACTLY ONE bullet point per unique offence type with ONE consolidated total number.
+  // No duplicated bullets (e.g. all hair offences consolidated into a single total count).
   const summaryBullets = useMemo(() => {
-    const countMap = new Map<string, number>();
-
-    monthlyOffenceRows.forEach((r) => {
-      const curr = countMap.get(r.offenceName) || 0;
-      countMap.set(r.offenceName, curr + 1);
-    });
-
-    const entries = Array.from(countMap.entries()).sort((a, b) => b[1] - a[1]);
-
-    if (entries.length === 0) {
+    if (monthlyOffenceRows.length === 0) {
       return ['Tiada kesalahan direkodkan untuk bulan ini.'];
     }
 
-    const bullets: string[] = [];
+    // Map: canonical phrase -> consolidated count of offences
+    const phraseCountMap = new Map<string, number>();
 
-    // Helper to format naturally like the standard SSDM PDF sample in Malay
-    entries.forEach(([name, count]) => {
-      const lower = name.toLowerCase();
-      let phrase = '';
-      if (lower.includes('smart')) {
-        phrase = `Mempunyai ${count} orang murid tidak memakai smartkad`;
-      } else if (lower.includes('tag nama') || lower.includes('tali leher') || lower.includes('lencana')) {
-        phrase = `Mempunyai ${count} orang murid tidak memakai tag nama / tali leher`;
-      } else if (lower.includes('pakaian') || lower.includes('seragam') || lower.includes('uniform')) {
-        phrase = `Mempunyai ${count} orang murid berpakaian tidak mengikut peraturan sekolah`;
-      } else if (lower.includes('stoking') || lower.includes('stok') || lower.includes('sock')) {
-        phrase = `Mempunyai ${count} orang murid memakai stoking salah warna`;
-      } else if (lower.includes('lewat') || lower.includes('late') || lower.includes('datang')) {
-        phrase = `Mempunyai ${count} orang murid datang lewat ke sekolah`;
-      } else if (lower.includes('ponteng') || lower.includes('skip')) {
-        phrase = `Mempunyai ${count} orang murid ponteng kelas / perhimpunan`;
-      } else if (lower.includes('larangan') || lower.includes('barang') || lower.includes('prohibited')) {
-        phrase = `Mempunyai ${count} orang murid membawa barangan larangan`;
-      } else if (lower.includes('rambut') || lower.includes('hair')) {
-        phrase = `Mempunyai ${count} orang murid berambut tidak mengikut peraturan`;
-      } else if (lower.includes('telefon') || lower.includes('phone')) {
-        phrase = `Mempunyai ${count} orang murid menggunakan telefon tanpa kebenaran`;
-      } else if (lower.includes('keluar kawasan') || lower.includes('leaving')) {
-        phrase = `Mempunyai ${count} orang murid keluar kawasan sekolah tanpa izin`;
-      } else if (lower.includes('vape') || lower.includes('rokok') || lower.includes('smok')) {
-        phrase = `Mempunyai ${count} orang murid terlibat dengan vape / merokok`;
-      } else {
-        phrase = `Mempunyai ${count} orang murid melakukan kesalahan ${lower}`;
-      }
-      bullets.push(phrase);
+    monthlyOffenceRows.forEach((r) => {
+      const phrase = getCanonicalOffencePhrase(r.offenceName);
+      const curr = phraseCountMap.get(phrase) || 0;
+      phraseCountMap.set(phrase, curr + 1);
     });
 
-    return bullets;
+    // Sort descending by consolidated count so highest offence appears first
+    const sortedEntries = Array.from(phraseCountMap.entries()).sort(
+      (a, b) => b[1] - a[1]
+    );
+
+    return sortedEntries.map(([phrase, count]) => {
+      return `Mempunyai ${count} orang murid ${phrase}`;
+    });
   }, [monthlyOffenceRows]);
 
   // Generate and download identical PDF file using jsPDF & autotable
@@ -383,13 +602,14 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
 
     currentY += 6;
 
-    // 4. Bullet list
+    // 4. Bullet list (Each unique offence has exactly one consolidated total number)
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     summaryBullets.forEach((bullet) => {
-      // Bullet dot
-      doc.text(`•  ${bullet}`, marginX + 6, currentY);
-      currentY += 5.2;
+      const bulletText = `•  ${bullet}`;
+      const lines = doc.splitTextToSize(bulletText, 170);
+      doc.text(lines, marginX + 6, currentY);
+      currentY += lines.length * 5.2;
     });
 
     currentY += 6;
@@ -576,48 +796,176 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
           </div>
         </div>
 
-        {/* Month / Year Selector Bar (Non-printable) */}
-        <div className="no-print px-6 py-2.5 bg-slate-100/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                {language === 'bm' ? 'Bulan Laporan:' : 'Report Month:'}
-              </span>
-              <select
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(parseInt(e.target.value, 10))}
-                className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+        {/* Month & Year Selection Bar (Non-printable) */}
+        <div className="no-print p-4 sm:p-5 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 space-y-3.5 shrink-0">
+          {/* Row 1: Quick Jump Controls & Status */}
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+            {/* Year & Month Dropdowns + Arrows */}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Year Selector */}
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setSelectedYear((y) => y - 1)}
+                  className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                  title="Tahun Sebelumnya"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <div className="flex items-center gap-1 px-1">
+                  <span className="font-semibold text-slate-500 text-xs">
+                    {language === 'bm' ? 'Tahun:' : 'Year:'}
+                  </span>
+                  <select
+                    value={selectedYear}
+                    onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
+                    className="font-bold text-slate-900 dark:text-slate-100 bg-transparent border-0 focus:outline-hidden cursor-pointer"
+                  >
+                    {availableYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedYear((y) => y + 1)}
+                  className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                  title="Tahun Seterusnya"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Month Selector Dropdown with Prev/Next buttons */}
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={handlePrevMonth}
+                  className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                  title={language === 'bm' ? 'Bulan Sebelumnya' : 'Previous Month'}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <div className="flex items-center gap-1 px-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <select
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(parseInt(e.target.value, 10))}
+                    className="font-bold text-slate-900 dark:text-slate-100 bg-transparent border-0 focus:outline-hidden cursor-pointer"
+                  >
+                    {MONTH_NAMES_BM.map((name, idx) => (
+                      <option key={idx} value={idx}>
+                        {idx + 1}. {name} {monthOffenceCounts[idx] > 0 ? `(${monthOffenceCounts[idx]})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleNextMonth}
+                  className="p-1 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                  title={language === 'bm' ? 'Bulan Seterusnya' : 'Next Month'}
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Quick Jump to Current Month */}
+              <button
+                type="button"
+                onClick={handleSetCurrentMonth}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer"
               >
-                {MONTH_NAMES_BM.map((name, idx) => (
-                  <option key={idx} value={idx}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+                {language === 'bm' ? 'Bulan Semasa' : 'Current Month'}
+              </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                {language === 'bm' ? 'Tahun:' : 'Year:'}
+            {/* Date range & offences count badge */}
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-200/80 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <CalendarDays className="w-3.5 h-3.5 text-blue-500" />
+                <span>Tarikh: {startDateStr} - {endDateStr} ({lastDayNum} hari)</span>
               </span>
-              <select
-                value={selectedYear}
-                onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
-                className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-bold text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
-              >
-                {[2024, 2025, 2026, 2027, 2028].map((yr) => (
-                  <option key={yr} value={yr}>
-                    {yr}
-                  </option>
-                ))}
-              </select>
+              <span className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold ${
+                monthlyOffenceRows.length > 0
+                  ? 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700'
+              }`}>
+                {monthlyOffenceRows.length} {language === 'bm' ? 'Kesalahan' : 'Offences'}
+              </span>
             </div>
           </div>
 
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 italic">
-            Tarikh: {startDateStr} - {endDateStr} ({lastDayNum} hari)
+          {/* Row 2: 12-Month Pills Bar for instant single-click month selection */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <span className="flex items-center gap-1.5">
+                <Sparkles className="w-3 h-3 text-blue-500" />
+                <span>{language === 'bm' ? 'Pilih Mana-mana Bulan Laporan (Januari - Disember):' : 'Choose Any Report Month (January - December):'}</span>
+              </span>
+              <span>{monthOffenceCounts.reduce((a, b) => a + b, 0)} {language === 'bm' ? 'kesalahan sepanjang tahun' : 'total offences this year'}</span>
+            </div>
+            <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-1.5">
+              {MONTH_NAMES_SHORT.map((sName, idx) => {
+                const isSelected = selectedMonth === idx;
+                const count = monthOffenceCounts[idx];
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setSelectedMonth(idx)}
+                    className={`relative py-1.5 px-1 rounded-xl text-xs font-bold flex flex-col items-center justify-center transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-blue-600 text-white shadow-md shadow-blue-500/25 ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-slate-900 scale-102 z-10'
+                        : count > 0
+                        ? 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-blue-300 dark:border-blue-900/60 hover:bg-blue-50 dark:hover:bg-slate-750'
+                        : 'bg-white/60 dark:bg-slate-800/40 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                    title={`${MONTH_NAMES_BM[idx]} ${selectedYear}: ${count} kesalahan`}
+                  >
+                    <span>{sName}</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold mt-0.5 ${
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : count > 0
+                          ? 'bg-blue-100 dark:bg-blue-900/80 text-blue-700 dark:text-blue-300 font-bold'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          {/* Row 3: Quick Jump Chips if months with records exist */}
+          {monthsWithRecords.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                <span>{language === 'bm' ? 'Bulan Ada Rekod:' : 'Months with records:'}</span>
+              </span>
+              {monthsWithRecords.map((m) => (
+                <button
+                  key={m.index}
+                  type="button"
+                  onClick={() => setSelectedMonth(m.index)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    selectedMonth === m.index
+                      ? 'bg-blue-600 text-white font-bold shadow-xs'
+                      : 'bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 hover:bg-blue-100 border border-blue-200 dark:border-blue-800'
+                  }`}
+                >
+                  {m.name} ({m.count})
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Optional Signatories Settings Panel */}
@@ -784,6 +1132,40 @@ export const MonthlyReportModal: React.FC<MonthlyReportModalProps> = ({
                 <div className="uppercase leading-tight">{signatories.rightTitle4 || 'PENGAWAS'}</div>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Footer Actions Bar (Non-printable) */}
+        <div className="no-print px-6 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+          <div className="text-slate-600 dark:text-slate-400 flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+            <span>
+              {language === 'bm'
+                ? `Laporan SSDM Bulan ${monthNameUpper} ${selectedYear} (${monthlyOffenceRows.length} kesalahan direkodkan)`
+                : `SSDM Report for ${monthNameUpper} ${selectedYear} (${monthlyOffenceRows.length} recorded offences)`}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+            >
+              {language === 'bm' ? 'Tutup' : 'Close'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadPDF}
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-98 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>
+                {language === 'bm'
+                  ? `Muat Turun PDF (${monthNameUpper} ${selectedYear})`
+                  : `Download PDF (${monthNameUpper} ${selectedYear})`}
+              </span>
+            </button>
           </div>
         </div>
       </div>

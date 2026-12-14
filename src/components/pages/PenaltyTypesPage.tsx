@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { PenaltyType, SeverityLevel } from '../../types';
 import { EditPenaltyTypeModal } from '../EditPenaltyTypeModal';
@@ -14,6 +14,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   Info,
+  Search,
+  X,
 } from 'lucide-react';
 
 export const PenaltyTypesPage: React.FC = () => {
@@ -34,10 +36,24 @@ export const PenaltyTypesPage: React.FC = () => {
   const [descriptionEn, setDescriptionEn] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [editingType, setEditingType] = useState<PenaltyType | null>(null);
+  const [searchTerm, setSearchTerm] = useState('');
 
   // Modals state
   const [typeToDelete, setTypeToDelete] = useState<PenaltyType | null>(null);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+
+  // Filtered penalty types by name or description
+  const filteredPenaltyTypes = useMemo(() => {
+    if (!searchTerm.trim()) return penaltyTypes;
+    const q = searchTerm.trim().toLowerCase();
+    return penaltyTypes.filter(
+      (type) =>
+        type.nameBm.toLowerCase().includes(q) ||
+        (type.nameEn && type.nameEn.toLowerCase().includes(q)) ||
+        (type.descriptionBm && type.descriptionBm.toLowerCase().includes(q)) ||
+        (type.descriptionEn && type.descriptionEn.toLowerCase().includes(q))
+    );
+  }, [penaltyTypes, searchTerm]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -230,15 +246,36 @@ export const PenaltyTypesPage: React.FC = () => {
 
       {/* Penalty Types Table */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Shield className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
               {language === 'bm' ? 'Senarai Jenis Kesalahan Aktif' : 'Active Penalty Types'}
             </h3>
             <span className="px-2 py-0.5 text-xs rounded-full bg-slate-100 dark:bg-slate-800 font-semibold text-slate-600 dark:text-slate-400">
-              {penaltyTypes.length} {language === 'bm' ? 'jenis' : 'types'}
+              {filteredPenaltyTypes.length} / {penaltyTypes.length} {language === 'bm' ? 'jenis' : 'types'}
             </span>
+          </div>
+
+          {/* Search by Name or Description */}
+          <div className="relative w-full sm:w-64">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder={language === 'bm' ? 'Cari nama atau keterangan...' : 'Search name or description...'}
+              className="w-full pl-9 pr-8 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 hover:text-slate-600"
+              >
+                ✕
+              </button>
+            )}
           </div>
         </div>
 
@@ -254,58 +291,68 @@ export const PenaltyTypesPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {penaltyTypes.map((type) => {
-                const usage = getTypeUsageCount(type.id);
+              {filteredPenaltyTypes.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                    {language === 'bm'
+                      ? 'Tiada jenis kesalahan yang sepadan dengan carian.'
+                      : 'No penalty types match your search criteria.'}
+                  </td>
+                </tr>
+              ) : (
+                filteredPenaltyTypes.map((type) => {
+                  const usage = getTypeUsageCount(type.id);
 
-                return (
-                  <tr
-                    key={type.id}
-                    className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
-                  >
-                    <td className="py-3 px-4 font-semibold text-slate-900 dark:text-slate-100">
-                      <div>
-                        <div>{language === 'bm' ? type.nameBm : type.nameEn || type.nameBm}</div>
-                        {language === 'bm' && type.nameEn && (
-                          <div className="text-[11px] font-normal text-slate-400 italic">
-                            {type.nameEn}
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      {getSeverityBadge(type.severity)}
-                    </td>
-                    <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
-                      {type.descriptionBm || type.descriptionEn || '-'}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span className="px-2 py-0.5 rounded-full text-xs font-mono bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                        {usage}x
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setEditingType(type)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                          title={t.btnEdit}
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(type)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                          title={t.btnDelete}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                  return (
+                    <tr
+                      key={type.id}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+                    >
+                      <td className="py-3 px-4 font-semibold text-slate-900 dark:text-slate-100">
+                        <div>
+                          <div>{language === 'bm' ? type.nameBm : type.nameEn || type.nameBm}</div>
+                          {language === 'bm' && type.nameEn && (
+                            <div className="text-[11px] font-normal text-slate-400 italic">
+                              {type.nameEn}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {getSeverityBadge(type.severity)}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
+                        {type.descriptionBm || type.descriptionEn || '-'}
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        <span className="px-2 py-0.5 rounded-full text-xs font-mono bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                          {usage}x
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingType(type)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                            title={t.btnEdit}
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(type)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                            title={t.btnDelete}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

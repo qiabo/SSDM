@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { PenaltyItemEntry, PenaltyRecord } from '../../types';
+import { PenaltyItemEntry, PenaltyRecord, Student } from '../../types';
 import { ConfirmDeleteRecordModal } from '../ConfirmDeleteRecordModal';
 import { EditPenaltyRecordModal } from '../EditPenaltyRecordModal';
 import {
@@ -24,6 +24,12 @@ import {
   Sparkles,
   Filter,
   Pencil,
+  Users,
+  CheckSquare,
+  Square,
+  Lock,
+  X,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 export type RecentLogsSortMode = 'date' | 'week' | 'month' | 'year';
@@ -44,19 +50,36 @@ export const RecordPenaltyPage: React.FC = () => {
     penaltyTypes,
     penaltyRecords,
     addPenaltyRecord,
+    bulkAddPenaltyRecords,
     updatePenaltyRecord,
     deletePenaltyRecord,
     removeOffenceFromRecord,
     getStudentCurrentMonthCount,
   } = useApp();
 
-  // Form states
+  // Mode Toggle: Bulk import mode (Guna Tarikh, Sesi & Pengawas Sama untuk Semua)
+  const [isBulkMode, setIsBulkMode] = useState<boolean>(false);
+
+  // Form states - Single mode
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [studentSearchTerm, setStudentSearchTerm] = useState('');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdown on click outside
+  // Form states - Bulk mode
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+  const [bulkStudentSearchTerm, setBulkStudentSearchTerm] = useState('');
+  const [bulkSelectedClassFilter, setBulkSelectedClassFilter] = useState('ALL');
+
+  // Toggle for same penalty types across all selected students in bulk mode
+  const [useSameOffencesForAll, setUseSameOffencesForAll] = useState<boolean>(true);
+
+  // Per-student customized offence items when useSameOffencesForAll is false
+  const [studentCustomItems, setStudentCustomItems] = useState<
+    Record<string, Array<{ typeId: string; count: number }>>
+  >({});
+
+  // Close single-select dropdown on click outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(event.target as Node)) {
@@ -76,7 +99,7 @@ export const RecordPenaltyPage: React.FC = () => {
   const [prefectName, setPrefectName] = useState('Amir Hakim (Ketua Pengawas)');
   const [notes, setNotes] = useState('');
 
-  // Selected offence items with individual quantity counters
+  // Selected offence items with individual quantity counters (common / default)
   const [selectedItems, setSelectedItems] = useState<Array<{ typeId: string; count: number }>>([
     { typeId: penaltyTypes[0]?.id || '', count: 1 },
   ]);
@@ -86,7 +109,46 @@ export const RecordPenaltyPage: React.FC = () => {
   const [recordToDelete, setRecordToDelete] = useState<PenaltyRecord | null>(null);
   const [recordToEdit, setRecordToEdit] = useState<PenaltyRecord | null>(null);
 
-  // Filter students only when user types search term (do not show list on empty click)
+  // Unique list of classes for bulk filter
+  const availableClasses = useMemo(() => {
+    const set = new Set<string>();
+    students.forEach((s) => {
+      if (s.className && s.className.trim()) {
+        set.add(s.className.trim());
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [students]);
+
+  // Bulk Mode: Filtered students by class and search keyword
+  const bulkFilteredStudents = useMemo(() => {
+    return students.filter((s) => {
+      if (bulkSelectedClassFilter !== 'ALL' && s.className !== bulkSelectedClassFilter) {
+        return false;
+      }
+      if (bulkStudentSearchTerm.trim()) {
+        const term = bulkStudentSearchTerm.trim().toLowerCase();
+        const matchName = s.name.toLowerCase().includes(term);
+        const matchClass = s.className.toLowerCase().includes(term);
+        const matchYear = s.studyYear.toLowerCase().includes(term);
+        const matchId = s.studentIdNumber && s.studentIdNumber.toLowerCase().includes(term);
+        if (!matchName && !matchClass && !matchYear && !matchId) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [students, bulkSelectedClassFilter, bulkStudentSearchTerm]);
+
+  // Bulk Mode: Selected Student Objects
+  const selectedStudentObjects = useMemo(() => {
+    const idMap = new Map(students.map((s) => [s.id, s]));
+    return selectedStudentIds
+      .map((id) => idMap.get(id))
+      .filter((s): s is Student => s !== undefined);
+  }, [students, selectedStudentIds]);
+
+  // Single Mode: Filter students only when user types search term
   const filteredStudents = useMemo(() => {
     const term = studentSearchTerm.trim().toLowerCase();
     if (!term) return [];
@@ -98,12 +160,12 @@ export const RecordPenaltyPage: React.FC = () => {
     );
   }, [students, studentSearchTerm]);
 
-  // The currently selected student object
+  // Single Mode: The currently selected student object
   const currentStudent = useMemo(() => {
     return students.find((s) => s.id === selectedStudentId);
   }, [students, selectedStudentId]);
 
-  // Total count calculation = sum of all item counts
+  // Total count calculation for common items = sum of all item counts
   const totalCount = useMemo(() => {
     return selectedItems.reduce((acc, curr) => acc + (Number(curr.count) || 1), 0);
   }, [selectedItems]);
@@ -116,9 +178,8 @@ export const RecordPenaltyPage: React.FC = () => {
     setRecordDate(d.toISOString().split('T')[0]);
   };
 
-  // Add another offence item row
+  // Add another offence item row to common items
   const handleAddItemRow = () => {
-    // Find first unused penalty type or fallback
     const available = penaltyTypes.find(
       (pt) => !selectedItems.some((si) => si.typeId === pt.id)
     );
@@ -128,20 +189,20 @@ export const RecordPenaltyPage: React.FC = () => {
     ]);
   };
 
-  // Remove offence item row
+  // Remove offence item row from common items
   const handleRemoveItemRow = (index: number) => {
     if (selectedItems.length <= 1) return;
     setSelectedItems((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Update item type
+  // Update item type for common items
   const handleItemTypeChange = (index: number, newTypeId: string) => {
     setSelectedItems((prev) =>
       prev.map((item, i) => (i === index ? { ...item, typeId: newTypeId } : item))
     );
   };
 
-  // Update item count with stepper (+ / -)
+  // Update item count with stepper (+ / -) for common items
   const handleItemCountChange = (index: number, delta: number) => {
     setSelectedItems((prev) =>
       prev.map((item, i) => {
@@ -154,78 +215,249 @@ export const RecordPenaltyPage: React.FC = () => {
     );
   };
 
-  // Handle submit record
+  // Bulk Mode: Multi-select helper functions
+  const handleToggleStudent = (studentId: string) => {
+    setSelectedStudentIds((prev) => {
+      if (prev.includes(studentId)) {
+        return prev.filter((id) => id !== studentId);
+      } else {
+        return [...prev, studentId];
+      }
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    const set = new Set(selectedStudentIds);
+    bulkFilteredStudents.forEach((s) => set.add(s.id));
+    setSelectedStudentIds(Array.from(set));
+  };
+
+  const handleDeselectAll = () => {
+    setSelectedStudentIds([]);
+  };
+
+  const handleRemoveSelectedChip = (studentId: string) => {
+    setSelectedStudentIds((prev) => prev.filter((id) => id !== studentId));
+  };
+
+  // Per-student custom offences helpers
+  const getItemsForStudent = (studentId: string): Array<{ typeId: string; count: number }> => {
+    if (studentCustomItems[studentId] && studentCustomItems[studentId].length > 0) {
+      return studentCustomItems[studentId];
+    }
+    return selectedItems;
+  };
+
+  const handleStudentItemTypeChange = (
+    studentId: string,
+    index: number,
+    newTypeId: string
+  ) => {
+    const current = getItemsForStudent(studentId);
+    const updated = current.map((it, i) => (i === index ? { ...it, typeId: newTypeId } : it));
+    setStudentCustomItems((prev) => ({ ...prev, [studentId]: updated }));
+  };
+
+  const handleStudentItemCountChange = (
+    studentId: string,
+    index: number,
+    delta: number
+  ) => {
+    const current = getItemsForStudent(studentId);
+    const updated = current.map((it, i) => {
+      if (i === index) {
+        return { ...it, count: Math.max(1, it.count + delta) };
+      }
+      return it;
+    });
+    setStudentCustomItems((prev) => ({ ...prev, [studentId]: updated }));
+  };
+
+  const handleAddStudentItemRow = (studentId: string) => {
+    const current = getItemsForStudent(studentId);
+    const available = penaltyTypes.find((pt) => !current.some((si) => si.typeId === pt.id));
+    const updated = [
+      ...current,
+      { typeId: available ? available.id : penaltyTypes[0]?.id || '', count: 1 },
+    ];
+    setStudentCustomItems((prev) => ({ ...prev, [studentId]: updated }));
+  };
+
+  const handleRemoveStudentItemRow = (studentId: string, index: number) => {
+    const current = getItemsForStudent(studentId);
+    if (current.length <= 1) return;
+    const updated = current.filter((_, i) => i !== index);
+    setStudentCustomItems((prev) => ({ ...prev, [studentId]: updated }));
+  };
+
+  const handleCopyCommonOffencesToAll = () => {
+    const newMap: Record<string, Array<{ typeId: string; count: number }>> = {};
+    selectedStudentIds.forEach((id) => {
+      newMap[id] = selectedItems.map((item) => ({ ...item }));
+    });
+    setStudentCustomItems(newMap);
+  };
+
+  // Handle submit record (handles both Single mode and Bulk mode)
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
-    if (!selectedStudentId || !currentStudent) {
-      setFormError(
-        language === 'bm'
-          ? 'Sila pilih seorang pelajar daripada senarai.'
-          : 'Please select a student from directory.'
-      );
-      return;
+    const penaltyTypeMap = new Map<string, (typeof penaltyTypes)[0]>(
+      penaltyTypes.map((pt) => [pt.id, pt])
+    );
+
+    if (isBulkMode) {
+      // BULK MODE SUBMIT
+      if (selectedStudentIds.length === 0) {
+        setFormError(
+          language === 'bm'
+            ? 'Sila pilih sekurang-kurangnya seorang pelajar daripada senarai.'
+            : 'Please select at least one student from directory.'
+        );
+        return;
+      }
+
+      const recordsToCreate: Array<Omit<PenaltyRecord, 'id' | 'createdAt'>> = [];
+
+      for (const student of selectedStudentObjects) {
+        const itemsToUse = useSameOffencesForAll
+          ? selectedItems
+          : getItemsForStudent(student.id);
+
+        if (itemsToUse.length === 0) {
+          setFormError(
+            language === 'bm'
+              ? `Sila pilih sekurang-kurangnya satu jenis kesalahan untuk ${student.name}.`
+              : `Please select at least one penalty type for ${student.name}.`
+          );
+          return;
+        }
+
+        const compiledItems: PenaltyItemEntry[] = itemsToUse
+          .map((item) => {
+            const pType = penaltyTypeMap.get(item.typeId);
+            if (!pType) return null;
+            return {
+              typeId: pType.id,
+              typeName: language === 'bm' ? pType.nameBm : pType.nameEn || pType.nameBm,
+              count: item.count,
+              severity: pType.severity,
+            };
+          })
+          .filter((it): it is PenaltyItemEntry => it !== null);
+
+        if (compiledItems.length === 0) {
+          setFormError(`Ralat jenis kesalahan bagi ${student.name}. Sila cuba lagi.`);
+          return;
+        }
+
+        const recTotal = compiledItems.reduce((acc, curr) => acc + (Number(curr.count) || 1), 0);
+
+        recordsToCreate.push({
+          studentId: student.id,
+          studentName: student.name,
+          studentClass: student.className,
+          studentYear: student.studyYear,
+          date: recordDate,
+          items: compiledItems,
+          totalCount: recTotal,
+          notes: notes.trim(),
+          prefectName: prefectName.trim(),
+          session,
+        });
+      }
+
+      // Save bulk records to app state and cloud Firestore
+      bulkAddPenaltyRecords(recordsToCreate);
+
+      const totalCreatedOffences = recordsToCreate.reduce((sum, r) => sum + r.totalCount, 0);
+      const studentNamesSummary =
+        recordsToCreate.map((r) => r.studentName).slice(0, 3).join(', ') +
+        (recordsToCreate.length > 3 ? ` + ${recordsToCreate.length - 3} lagi` : '');
+
+      setSuccessToast({
+        show: true,
+        msg: `${t.bulkRecordSuccessMsg} ${recordsToCreate.length} ${t.studentsCountSuffix}!`,
+        studentName: studentNamesSummary,
+        count: totalCreatedOffences,
+      });
+
+      // Clear student selection for next entry, maintain common date/prefect
+      setSelectedStudentIds([]);
+      setStudentCustomItems({});
+      setNotes('');
+
+      setTimeout(() => {
+        setSuccessToast(null);
+      }, 5000);
+    } else {
+      // SINGLE MODE SUBMIT
+      if (!selectedStudentId || !currentStudent) {
+        setFormError(
+          language === 'bm'
+            ? 'Sila pilih seorang pelajar daripada senarai.'
+            : 'Please select a student from directory.'
+        );
+        return;
+      }
+
+      if (selectedItems.length === 0) {
+        setFormError(
+          language === 'bm'
+            ? 'Sila pilih sekurang-kurangnya satu jenis kesalahan.'
+            : 'Please select at least one penalty type.'
+        );
+        return;
+      }
+
+      const compiledItems: PenaltyItemEntry[] = selectedItems
+        .map((item) => {
+          const pType = penaltyTypeMap.get(item.typeId);
+          if (!pType) return null;
+          return {
+            typeId: pType.id,
+            typeName: language === 'bm' ? pType.nameBm : pType.nameEn || pType.nameBm,
+            count: item.count,
+            severity: pType.severity,
+          };
+        })
+        .filter((it): it is PenaltyItemEntry => it !== null);
+
+      if (compiledItems.length === 0) {
+        setFormError('Ralat jenis kesalahan. Sila cuba lagi.');
+        return;
+      }
+
+      addPenaltyRecord({
+        studentId: currentStudent.id,
+        studentName: currentStudent.name,
+        studentClass: currentStudent.className,
+        studentYear: currentStudent.studyYear,
+        date: recordDate,
+        items: compiledItems,
+        totalCount,
+        notes: notes.trim(),
+        prefectName: prefectName.trim(),
+        session,
+      });
+
+      setSuccessToast({
+        show: true,
+        msg: t.recordSuccessMsg,
+        studentName: currentStudent.name,
+        count: totalCount,
+      });
+
+      setSelectedStudentId('');
+      setStudentSearchTerm('');
+      setNotes('');
+      setSelectedItems([{ typeId: penaltyTypes[0]?.id || '', count: 1 }]);
+
+      setTimeout(() => {
+        setSuccessToast(null);
+      }, 4500);
     }
-
-    if (selectedItems.length === 0) {
-      setFormError(
-        language === 'bm'
-          ? 'Sila pilih sekurang-kurangnya satu jenis kesalahan.'
-          : 'Please select at least one penalty type.'
-      );
-      return;
-    }
-
-    // Build structured items array
-    const compiledItems: PenaltyItemEntry[] = selectedItems
-      .map((item) => {
-        const pType = penaltyTypes.find((t) => t.id === item.typeId);
-        if (!pType) return null;
-        return {
-          typeId: pType.id,
-          typeName: pType.nameBm,
-          count: item.count,
-          severity: pType.severity,
-        };
-      })
-      .filter((it): it is PenaltyItemEntry => it !== null);
-
-    if (compiledItems.length === 0) {
-      setFormError('Ralat jenis kesalahan. Sila cuba lagi.');
-      return;
-    }
-
-    addPenaltyRecord({
-      studentId: currentStudent.id,
-      studentName: currentStudent.name,
-      studentClass: currentStudent.className,
-      studentYear: currentStudent.studyYear,
-      date: recordDate,
-      items: compiledItems,
-      totalCount,
-      notes: notes.trim(),
-      prefectName: prefectName.trim(),
-      session,
-    });
-
-    // Show toast
-    setSuccessToast({
-      show: true,
-      msg: t.recordSuccessMsg,
-      studentName: currentStudent.name,
-      count: totalCount,
-    });
-
-    // Reset inputs for next rapid entry
-    setSelectedStudentId('');
-    setStudentSearchTerm('');
-    setNotes('');
-    setSelectedItems([{ typeId: penaltyTypes[0]?.id || '', count: 1 }]);
-
-    setTimeout(() => {
-      setSuccessToast(null);
-    }, 4500);
   };
 
   // Handle undo / delete recently logged entry with confirmation modal
@@ -468,287 +700,840 @@ export const RecordPenaltyPage: React.FC = () => {
             </div>
           )}
 
-          {/* 1. Student Selection (Searchable Dropdown - only shows list when typing) */}
-          <div className="relative" ref={searchContainerRef}>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-blue-500" />
-                <span>{t.selectStudentLabel} *</span>
-              </span>
-              {currentStudent && (
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  {currentStudent.className} • {currentStudent.studyYear} (Bulan ini:{' '}
-                  <strong className="text-rose-600 dark:text-rose-400">
-                    {getStudentCurrentMonthCount(currentStudent.id)} kesalahan
-                  </strong>
-                  )
-                </span>
-              )}
-            </label>
-
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={currentStudent ? `${currentStudent.name} (${currentStudent.className})` : studentSearchTerm}
-                onFocus={() => {
-                  if (currentStudent) {
-                    setSelectedStudentId('');
-                    setStudentSearchTerm('');
-                    setIsDropdownOpen(false);
-                  } else if (studentSearchTerm.trim().length > 0) {
-                    setIsDropdownOpen(true);
-                  }
-                }}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setStudentSearchTerm(val);
-                  setSelectedStudentId('');
-                  setIsDropdownOpen(val.trim().length > 0);
-                }}
-                placeholder={t.selectStudentPlaceholder}
-                className="w-full pl-9 pr-10 py-3 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
-                required
-              />
-
-              {(currentStudent || studentSearchTerm) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedStudentId('');
-                    setStudentSearchTerm('');
-                    setIsDropdownOpen(false);
-                  }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+          {/* BULK MODE TOGGLE BANNER */}
+          <div
+            className={`p-4 rounded-2xl border transition-all ${
+              isBulkMode
+                ? 'bg-blue-50/80 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900/80 shadow-xs'
+                : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/80'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                    isBulkMode
+                      ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400'
+                  }`}
                 >
-                  ✕
-                </button>
+                  <Users className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <label
+                      htmlFor="toggle-bulk-mode"
+                      className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 cursor-pointer select-none"
+                    >
+                      {t.bulkModeToggleLabel}
+                    </label>
+                    <span
+                      className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
+                        isBulkMode
+                          ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-700'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {isBulkMode ? t.bulkModeActiveBadge : t.singleModeActiveBadge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {t.bulkModeToggleDesc}
+                  </p>
+                </div>
+              </div>
+
+              {/* Toggle Switch */}
+              <div className="flex items-center gap-3 self-end sm:self-center">
+                <label
+                  htmlFor="toggle-bulk-mode"
+                  className="relative inline-flex items-center cursor-pointer select-none"
+                >
+                  <input
+                    id="toggle-bulk-mode"
+                    type="checkbox"
+                    checked={isBulkMode}
+                    onChange={(e) => {
+                      const nextVal = e.target.checked;
+                      setIsBulkMode(nextVal);
+                      if (nextVal && selectedStudentId && !selectedStudentIds.includes(selectedStudentId)) {
+                        setSelectedStudentIds([selectedStudentId]);
+                      } else if (!nextVal && selectedStudentIds.length > 0) {
+                        setSelectedStudentId(selectedStudentIds[0]);
+                      }
+                    }}
+                    className="sr-only peer"
+                  />
+                  <div className="w-12 h-6.5 bg-slate-300 dark:bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[3px] after:left-[4px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* 1. STUDENT SELECTION SECTION */}
+          {!isBulkMode ? (
+            /* SINGLE STUDENT SELECTION */
+            <div className="relative" ref={searchContainerRef}>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-blue-500" />
+                  <span>{t.selectStudentLabel} *</span>
+                </span>
+                {currentStudent && (
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {currentStudent.className} • {currentStudent.studyYear} (Bulan ini:{' '}
+                    <strong className="text-rose-600 dark:text-rose-400">
+                      {getStudentCurrentMonthCount(currentStudent.id)} kesalahan
+                    </strong>
+                    )
+                  </span>
+                )}
+              </label>
+
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={currentStudent ? `${currentStudent.name} (${currentStudent.className})` : studentSearchTerm}
+                  onFocus={() => {
+                    if (currentStudent) {
+                      setSelectedStudentId('');
+                      setStudentSearchTerm('');
+                      setIsDropdownOpen(false);
+                    } else if (studentSearchTerm.trim().length > 0) {
+                      setIsDropdownOpen(true);
+                    }
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setStudentSearchTerm(val);
+                    setSelectedStudentId('');
+                    setIsDropdownOpen(val.trim().length > 0);
+                  }}
+                  placeholder={t.selectStudentPlaceholder}
+                  className="w-full pl-9 pr-10 py-3 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
+                />
+
+                {(currentStudent || studentSearchTerm) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStudentId('');
+                      setStudentSearchTerm('');
+                      setIsDropdownOpen(false);
+                    }}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              {/* Dropdown Options Box */}
+              {isDropdownOpen && studentSearchTerm.trim().length > 0 && !selectedStudentId && (
+                <div className="absolute left-0 right-0 top-full mt-1.5 z-20 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700/50">
+                  {filteredStudents.length === 0 ? (
+                    <div className="p-3 text-xs text-center text-slate-400">
+                      {t.studentNotFound}
+                    </div>
+                  ) : (
+                    filteredStudents.map((s) => {
+                      const monthCount = getStudentCurrentMonthCount(s.id);
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedStudentId(s.id);
+                            setStudentSearchTerm('');
+                            setIsDropdownOpen(false);
+                          }}
+                          className="w-full text-left p-3 hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors flex items-center justify-between cursor-pointer"
+                        >
+                          <div>
+                            <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                              {s.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {s.className} • {s.studyYear}
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                              monthCount >= 3
+                                ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {monthCount} {language === 'bm' ? 'kesalahan' : 'offences'}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               )}
             </div>
+          ) : (
+            /* BULK MULTI-STUDENT SELECTION WITH CHECKBOXES */
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/80 space-y-3">
+              {/* Header with Search and Class Filter */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2">
+                  <User className="w-4 h-4 text-blue-500" />
+                  <label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {t.selectMultipleStudentsLabel} *
+                  </label>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-900/80 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                    {selectedStudentIds.length} {t.selectedStudentsCount}
+                  </span>
+                </div>
 
-            {/* Dropdown Options Box - only opens when user has typed text */}
-            {isDropdownOpen && studentSearchTerm.trim().length > 0 && !selectedStudentId && (
-              <div className="absolute left-0 right-0 top-full mt-1.5 z-20 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-700/50">
-                {filteredStudents.length === 0 ? (
-                  <div className="p-3 text-xs text-center text-slate-400">
+                {/* Class Filter selector */}
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    {t.bulkFilterClassLabel}
+                  </span>
+                  <select
+                    value={bulkSelectedClassFilter}
+                    onChange={(e) => setBulkSelectedClassFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg text-xs bg-white dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-medium focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                  >
+                    <option value="ALL">{t.allClassesOption}</option>
+                    {availableClasses.map((cls) => (
+                      <option key={cls} value={cls}>
+                        {cls}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Search bar & quick select actions */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={bulkStudentSearchTerm}
+                    onChange={(e) => setBulkStudentSearchTerm(e.target.value)}
+                    placeholder={t.selectMultipleStudentsPlaceholder}
+                    className="w-full pl-8 pr-8 py-2 rounded-lg text-xs bg-white dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                  />
+                  {bulkStudentSearchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setBulkStudentSearchTerm('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllFiltered}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
+                  >
+                    {t.selectAllFiltered} ({bulkFilteredStudents.length})
+                  </button>
+                  {selectedStudentIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleDeselectAll}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-200 dark:bg-slate-750 text-slate-700 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors"
+                    >
+                      {t.deselectAll}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Selected Student Chips Badges */}
+              {selectedStudentObjects.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-32 overflow-y-auto">
+                  {selectedStudentObjects.map((s) => {
+                    const monthCount = getStudentCurrentMonthCount(s.id);
+                    return (
+                      <span
+                        key={s.id}
+                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-900"
+                      >
+                        <span>{s.name}</span>
+                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-200 dark:bg-blue-900 text-blue-800 dark:text-blue-300 font-mono">
+                          {s.className}
+                        </span>
+                        {monthCount >= 3 && (
+                          <span className="text-[10px] px-1 py-0.2 rounded bg-rose-200 dark:bg-rose-900 text-rose-800 dark:text-rose-200 font-bold">
+                            ⚠️ {monthCount}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSelectedChip(s.id)}
+                          className="w-4 h-4 rounded-full flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950"
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                  <span>{t.noStudentsSelectedMsg}</span>
+                </div>
+              )}
+
+              {/* Scrollable Student List with Checkboxes */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {bulkFilteredStudents.length === 0 ? (
+                  <div className="p-4 text-xs text-center text-slate-400">
                     {t.studentNotFound}
                   </div>
                 ) : (
-                  filteredStudents.map((s) => {
+                  bulkFilteredStudents.map((s) => {
+                    const isSelected = selectedStudentIds.includes(s.id);
                     const monthCount = getStudentCurrentMonthCount(s.id);
                     return (
-                      <button
+                      <div
                         key={s.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedStudentId(s.id);
-                          setStudentSearchTerm('');
-                          setIsDropdownOpen(false);
-                        }}
-                        className="w-full text-left p-3 hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors flex items-center justify-between cursor-pointer"
+                        onClick={() => handleToggleStudent(s.id)}
+                        className={`p-2.5 sm:px-3 flex items-center justify-between cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100/70 dark:hover:bg-blue-950/60'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        }`}
                       >
-                        <div>
-                          <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                            {s.name}
-                          </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {s.className} • {s.studyYear}
+                        <div className="flex items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {}} // Handled by container click
+                            className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 dark:border-slate-600 dark:bg-slate-750 cursor-pointer"
+                          />
+                          <div>
+                            <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                              {s.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {s.className} • {s.studyYear}
+                              {s.studentIdNumber ? ` • ID: ${s.studentIdNumber}` : ''}
+                            </div>
                           </div>
                         </div>
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                            monthCount >= 3
-                              ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
-                              : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {monthCount} {language === 'bm' ? 'kesalahan' : 'offences'}
-                        </span>
-                      </button>
+
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                              monthCount >= 3
+                                ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            {monthCount} {language === 'bm' ? 'kesalahan' : 'offences'}
+                          </span>
+                        </div>
+                      </div>
                     );
                   })
                 )}
               </div>
+            </div>
+          )}
+
+          {/* 2. SHARED DETAILS SECTION (TARIKH, SESI, PENGAWAS, CATATAN) */}
+          <div
+            className={`p-4 rounded-xl border space-y-4 ${
+              isBulkMode
+                ? 'bg-gradient-to-br from-indigo-50/50 via-slate-50 to-blue-50/50 dark:from-slate-850 dark:via-slate-900 dark:to-indigo-950/20 border-indigo-200 dark:border-indigo-900/60 shadow-2xs'
+                : 'bg-transparent border-transparent p-0'
+            }`}
+          >
+            {isBulkMode && (
+              <div className="flex items-start gap-2.5 border-b border-indigo-100 dark:border-indigo-900/60 pb-3">
+                <div className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                  <Lock className="w-3.5 h-3.5" />
+                </div>
+                <div>
+                  <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {t.sharedMetaSectionTitle}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t.sharedMetaSectionDesc}
+                  </p>
+                </div>
+              </div>
             )}
-          </div>
 
-          {/* 2. Multiple Penalty Types Selection with Quantities (sum = totalCount) */}
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-3">
-            <div className="flex items-center justify-between">
+            {/* Date, Session, & Prefect Meta Details */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-blue-500" />
-                  <span>{t.penaltyItemsTitle} *</span>
-                </label>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {t.penaltyItemsDesc}
-                </p>
-              </div>
-
-              {/* Total Calculation Tag */}
-              <div className="px-3 py-1.5 rounded-xl bg-blue-100 dark:bg-blue-950/70 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-900 text-xs font-bold flex items-center gap-2">
-                <span>{t.totalOffenceCount}:</span>
-                <span className="text-base font-black text-blue-600 dark:text-blue-400">
-                  {totalCount}
-                </span>
-              </div>
-            </div>
-
-            {/* List of item rows */}
-            <div className="space-y-2.5 pt-1">
-              {selectedItems.map((item, index) => (
-                <div
-                  key={index}
-                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs"
-                >
-                  {/* Offence Type Dropdown */}
-                  <div className="flex-1">
-                    <select
-                      value={item.typeId}
-                      onChange={(e) => handleItemTypeChange(index, e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {t.dateLabel} *
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={setDateToday}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                     >
-                      {penaltyTypes.map((pt) => (
-                        <option key={pt.id} value={pt.id}>
-                          {language === 'bm' ? pt.nameBm : pt.nameEn || pt.nameBm}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Quantity Stepper: Count multiplier (e.g. Lewat x2, Tag Nama x1) */}
-                  <div className="flex items-center justify-between sm:justify-start gap-2">
-                    <div className="flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() => handleItemCountChange(index, -1)}
-                        className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="px-3 py-1 text-xs font-bold font-mono text-slate-900 dark:text-slate-100 min-w-[28px] text-center">
-                        x{item.count}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleItemCountChange(index, 1)}
-                        className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {/* Delete item row button */}
-                    {selectedItems.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItemRow(index)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors"
-                        title="Padam baris kesalahan"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                      {t.btnToday}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={setDateYesterday}
+                      className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:underline cursor-pointer"
+                    >
+                      {t.btnYesterday}
+                    </button>
                   </div>
                 </div>
-              ))}
-            </div>
-
-            {/* Add row button */}
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={handleAddItemRow}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t.btnAddItemRow}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 3. Date, Session, & Prefect Meta Details */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {t.dateLabel} *
-                </label>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={setDateToday}
-                    className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    {t.btnToday}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={setDateYesterday}
-                    className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:underline"
-                  >
-                    {t.btnYesterday}
-                  </button>
-                </div>
+                <input
+                  type="date"
+                  value={recordDate}
+                  onChange={(e) => setRecordDate(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
+                  required
+                />
               </div>
-              <input
-                type="date"
-                value={recordDate}
-                onChange={(e) => setRecordDate(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
-                required
-              />
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  {t.sessionLabel}
+                </label>
+                <select
+                  value={session}
+                  onChange={(e) => setSession(e.target.value as 'Pagi' | 'Petang')}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
+                >
+                  <option value="Pagi">{t.sessionMorning}</option>
+                  <option value="Petang">{t.sessionAfternoon}</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  {t.prefectNameLabel}
+                </label>
+                <input
+                  type="text"
+                  value={prefectName}
+                  onChange={(e) => setPrefectName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
             </div>
 
+            {/* Notes / Location */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {t.sessionLabel}
-              </label>
-              <select
-                value={session}
-                onChange={(e) => setSession(e.target.value as 'Pagi' | 'Petang')}
-                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
-              >
-                <option value="Pagi">{t.sessionMorning}</option>
-                <option value="Petang">{t.sessionAfternoon}</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {t.prefectNameLabel}
+                {t.notesLabel}
               </label>
               <input
                 type="text"
-                value={prefectName}
-                onChange={(e) => setPrefectName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder={t.notesPlaceholder}
+                className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
               />
             </div>
           </div>
 
-          {/* 4. Notes / Location */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              {t.notesLabel}
-            </label>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder={t.notesPlaceholder}
-              className="w-full px-3.5 py-2.5 rounded-xl text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
+          {/* 3. JENIS KESALAHAN & KUANTITI SECTION */}
+          {!isBulkMode ? (
+            /* SINGLE STUDENT OFFENCE BUILDER */
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-blue-500" />
+                    <span>{t.penaltyItemsTitle} *</span>
+                  </label>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t.penaltyItemsDesc}
+                  </p>
+                </div>
+
+                {/* Total Calculation Tag */}
+                <div className="px-3 py-1.5 rounded-xl bg-blue-100 dark:bg-blue-950/70 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-900 text-xs font-bold flex items-center gap-2">
+                  <span>{t.totalOffenceCount}:</span>
+                  <span className="text-base font-black text-blue-600 dark:text-blue-400">
+                    {totalCount}
+                  </span>
+                </div>
+              </div>
+
+              {/* List of item rows */}
+              <div className="space-y-2.5 pt-1">
+                {selectedItems.map((item, index) => (
+                  <div
+                    key={index}
+                    className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs"
+                  >
+                    {/* Offence Type Dropdown */}
+                    <div className="flex-1">
+                      <select
+                        value={item.typeId}
+                        onChange={(e) => handleItemTypeChange(index, e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
+                      >
+                        {penaltyTypes.map((pt) => (
+                          <option key={pt.id} value={pt.id}>
+                            {language === 'bm' ? pt.nameBm : pt.nameEn || pt.nameBm}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Quantity Stepper */}
+                    <div className="flex items-center justify-between sm:justify-start gap-2">
+                      <div className="flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => handleItemCountChange(index, -1)}
+                          className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-3 py-1 text-xs font-bold font-mono text-slate-900 dark:text-slate-100 min-w-[28px] text-center">
+                          x{item.count}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleItemCountChange(index, 1)}
+                          className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Delete item row button */}
+                      {selectedItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItemRow(index)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          title="Padam baris kesalahan"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Add row button */}
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={handleAddItemRow}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.btnAddItemRow}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* BULK OFFENCE BUILDER WITH OPTIONAL "SAME OFFENCE FOR ALL" TOGGLE */
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-4">
+              {/* Toggle for Same Offence For All */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <input
+                    id="toggle-same-offence"
+                    type="checkbox"
+                    checked={useSameOffencesForAll}
+                    onChange={(e) => setUseSameOffencesForAll(e.target.checked)}
+                    className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300 dark:border-slate-600 cursor-pointer"
+                  />
+                  <div>
+                    <label
+                      htmlFor="toggle-same-offence"
+                      className="text-xs font-bold text-slate-900 dark:text-slate-100 cursor-pointer select-none"
+                    >
+                      {t.sameOffenceForAllToggleLabel}
+                    </label>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t.sameOffenceForAllDesc}
+                    </p>
+                  </div>
+                </div>
+
+                {!useSameOffencesForAll && (
+                  <button
+                    type="button"
+                    onClick={handleCopyCommonOffencesToAll}
+                    className="text-xs px-2.5 py-1 rounded-lg font-semibold bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900 transition-colors self-start sm:self-auto cursor-pointer"
+                  >
+                    {t.copyCommonToAllBtn}
+                  </button>
+                )}
+              </div>
+
+              {useSameOffencesForAll ? (
+                /* IDENTICAL OFFENCES FOR ALL SELECTED STUDENTS */
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <label className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5 text-blue-500" />
+                        <span>{t.penaltyItemsTitle}</span>
+                      </label>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {language === 'bm'
+                          ? `Akan diterapkan kepada semua ${selectedStudentIds.length} murid yang dipilih.`
+                          : `Will be applied identically to all ${selectedStudentIds.length} selected students.`}
+                      </p>
+                    </div>
+
+                    {/* Total Calculation Tag */}
+                    <div className="px-3 py-1.5 rounded-xl bg-blue-100 dark:bg-blue-950/70 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-900 text-xs font-bold flex items-center gap-2">
+                      <span>{t.totalOffenceCount}:</span>
+                      <span className="text-base font-black text-blue-600 dark:text-blue-400">
+                        {totalCount}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* List of item rows */}
+                  <div className="space-y-2.5 pt-1">
+                    {selectedItems.map((item, index) => (
+                      <div
+                        key={index}
+                        className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs"
+                      >
+                        {/* Offence Type Dropdown */}
+                        <div className="flex-1">
+                          <select
+                            value={item.typeId}
+                            onChange={(e) => handleItemTypeChange(index, e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-medium"
+                          >
+                            {penaltyTypes.map((pt) => (
+                              <option key={pt.id} value={pt.id}>
+                                {language === 'bm' ? pt.nameBm : pt.nameEn || pt.nameBm}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Quantity Stepper */}
+                        <div className="flex items-center justify-between sm:justify-start gap-2">
+                          <div className="flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => handleItemCountChange(index, -1)}
+                              className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="px-3 py-1 text-xs font-bold font-mono text-slate-900 dark:text-slate-100 min-w-[28px] text-center">
+                              x{item.count}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleItemCountChange(index, 1)}
+                              className="px-2.5 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          {/* Delete item row button */}
+                          {selectedItems.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItemRow(index)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                              title="Padam baris kesalahan"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Add row button */}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={handleAddItemRow}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{t.btnAddItemRow}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* PER-STUDENT CUSTOMIZED OFFENCES */
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {t.customOffencesTitle}
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {t.customOffencesDesc}
+                    </p>
+                  </div>
+
+                  {selectedStudentObjects.length === 0 ? (
+                    <div className="p-4 text-xs text-center text-slate-400 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      {t.noStudentsSelectedMsg}
+                    </div>
+                  ) : (
+                    selectedStudentObjects.map((student) => {
+                      const studentItems = getItemsForStudent(student.id);
+                      const studentTotal = studentItems.reduce(
+                        (sum, it) => sum + (Number(it.count) || 1),
+                        0
+                      );
+
+                      return (
+                        <div
+                          key={student.id}
+                          className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                {student.name}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono">
+                                {student.className}
+                              </span>
+                            </div>
+
+                            <div className="text-[11px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/70 px-2 py-0.5 rounded-lg border border-blue-200 dark:border-blue-900">
+                              {studentTotal} {language === 'bm' ? 'kesalahan' : 'offences'}
+                            </div>
+                          </div>
+
+                          {/* Student Offence Rows */}
+                          <div className="space-y-2">
+                            {studentItems.map((item, idx) => (
+                              <div
+                                key={idx}
+                                className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-750"
+                              >
+                                <div className="flex-1">
+                                  <select
+                                    value={item.typeId}
+                                    onChange={(e) =>
+                                      handleStudentItemTypeChange(student.id, idx, e.target.value)
+                                    }
+                                    className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                                  >
+                                    {penaltyTypes.map((pt) => (
+                                      <option key={pt.id} value={pt.id}>
+                                        {language === 'bm' ? pt.nameBm : pt.nameEn || pt.nameBm}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div className="flex items-center justify-between sm:justify-start gap-2">
+                                  <div className="flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleStudentItemCountChange(student.id, idx, -1)
+                                      }
+                                      className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                                    >
+                                      <Minus className="w-3 h-3" />
+                                    </button>
+                                    <span className="px-2.5 py-0.5 text-xs font-bold font-mono text-slate-900 dark:text-slate-100">
+                                      x{item.count}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleStudentItemCountChange(student.id, idx, 1)
+                                      }
+                                      className="px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                    </button>
+                                  </div>
+
+                                  {studentItems.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleRemoveStudentItemRow(student.id, idx)
+                                      }
+                                      className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => handleAddStudentItemRow(student.id)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>{t.btnAddItemRow}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Submit Button */}
-          <div className="flex justify-end pt-3">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3">
+            {isBulkMode && (
+              <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                {selectedStudentIds.length > 0 ? (
+                  <span>
+                    {language === 'bm'
+                      ? `Sedia untuk menjana ${selectedStudentIds.length} rekod berasingan serentak.`
+                      : `Ready to generate ${selectedStudentIds.length} separate records simultaneously.`}
+                  </span>
+                ) : (
+                  <span className="text-rose-500 dark:text-rose-400">
+                    {t.noStudentsSelectedMsg}
+                  </span>
+                )}
+              </div>
+            )}
+
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-98 transition-all shadow-md shadow-blue-500/20 cursor-pointer"
+              disabled={isBulkMode && selectedStudentIds.length === 0}
+              className={`inline-flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-bold text-white transition-all shadow-md cursor-pointer ${
+                isBulkMode && selectedStudentIds.length === 0
+                  ? 'bg-slate-400 cursor-not-allowed opacity-60'
+                  : 'bg-blue-600 hover:bg-blue-700 active:scale-98 shadow-blue-500/20'
+              }`}
             >
               <PenSquare className="w-4 h-4" />
-              <span>{t.btnSubmitRecord}</span>
+              <span>
+                {isBulkMode
+                  ? `${t.btnSubmitBulkRecord} ${selectedStudentIds.length} ${t.studentsCountSuffix}`
+                  : t.btnSubmitRecord}
+              </span>
             </button>
           </div>
         </form>

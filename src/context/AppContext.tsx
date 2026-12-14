@@ -116,6 +116,7 @@ interface AppContextType {
 
   // Penalty Records actions
   addPenaltyRecord: (record: Omit<PenaltyRecord, 'id' | 'createdAt'>) => PenaltyRecord;
+  bulkAddPenaltyRecords: (records: Array<Omit<PenaltyRecord, 'id' | 'createdAt'>>) => PenaltyRecord[];
   updatePenaltyRecord: (id: string, updated: Partial<PenaltyRecord>) => void;
   removeOffenceFromRecord: (recordId: string, itemIndex: number) => void;
   deletePenaltyRecord: (id: string) => void;
@@ -629,6 +630,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return newRecord;
   };
 
+  const bulkAddPenaltyRecords = (
+    recordsData: Array<Omit<PenaltyRecord, 'id' | 'createdAt'>>
+  ): PenaltyRecord[] => {
+    if (recordsData.length === 0) return [];
+    const nowStr = new Date().toISOString();
+    const newRecords: PenaltyRecord[] = recordsData.map((recordData, idx) => {
+      const calculatedTotal =
+        Array.isArray(recordData.items) && recordData.items.length > 0
+          ? recordData.items.reduce((sum, item) => sum + (Number(item.count) || 1), 0)
+          : Number(recordData.totalCount) || 1;
+
+      return {
+        ...recordData,
+        totalCount: calculatedTotal,
+        id: `rec-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+        createdAt: nowStr,
+      };
+    });
+
+    setPenaltyRecords((prev) => [...newRecords, ...prev]);
+    batchSavePenaltyRecords(newRecords).catch((err) =>
+      console.error('Failed to save bulk records to cloud:', err)
+    );
+    return newRecords;
+  };
+
   const updatePenaltyRecord = (id: string, updated: Partial<PenaltyRecord>) => {
     setPenaltyRecords((prev) =>
       prev.map((rec) => {
@@ -750,26 +777,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     });
 
+    // Group filtered records by date to enforce rule:
+    // When in the same day, there are two (or more) of the same penalty, only count as one, while keeping all records!
     let totalCount = 0;
     const typeCountMap: Record<string, { name: string; count: number }> = {};
 
+    const dateMap = new Map<string, PenaltyRecord[]>();
     filtered.forEach((rec) => {
-      if (Array.isArray(rec.items) && rec.items.length > 0) {
-        rec.items.forEach((item) => {
-          const c = Number(item.count) || 1;
-          totalCount += c;
-          if (!typeCountMap[item.typeId]) {
-            typeCountMap[item.typeId] = {
-              name: item.typeName,
-              count: 0,
-            };
+      if (!rec.date) return;
+      const l = dateMap.get(rec.date) || [];
+      l.push(rec);
+      dateMap.set(rec.date, l);
+    });
+
+    dateMap.forEach((dayRecs) => {
+      const seenOnDay = new Set<string>();
+      dayRecs.forEach((rec) => {
+        if (Array.isArray(rec.items) && rec.items.length > 0) {
+          rec.items.forEach((item) => {
+            const key = item.typeId || item.typeName;
+            if (!seenOnDay.has(key)) {
+              seenOnDay.add(key);
+              totalCount += 1;
+              if (!typeCountMap[item.typeId]) {
+                typeCountMap[item.typeId] = {
+                  name: item.typeName,
+                  count: 0,
+                };
+              }
+              typeCountMap[item.typeId].count += 1;
+            }
+          });
+        } else if (rec.notes || Number(rec.totalCount) > 0) {
+          const key = rec.notes || 'general';
+          if (!seenOnDay.has(key)) {
+            seenOnDay.add(key);
+            totalCount += 1;
           }
-          typeCountMap[item.typeId].count += c;
-        });
-      } else {
-        const c = Number(rec.totalCount) || 0;
-        totalCount += c;
-      }
+        }
+      });
     });
 
     const breakdown: OffenceBreakdown[] = Object.entries(typeCountMap).map(
@@ -838,12 +884,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return months.map((m) => {
       const monthPrefix = `${currentYear}-${m.key}`;
       const matchingRecs = studentRecords.filter((r) => r.date.startsWith(monthPrefix));
-      let monthTotal = 0;
+      const mDateMap = new Map<string, PenaltyRecord[]>();
       matchingRecs.forEach((r) => {
-        const count = Array.isArray(r.items) && r.items.length > 0
-          ? r.items.reduce((sum, it) => sum + (Number(it.count) || 1), 0)
-          : Number(r.totalCount) || 0;
-        monthTotal += count;
+        if (!r.date) return;
+        const l = mDateMap.get(r.date) || [];
+        l.push(r);
+        mDateMap.set(r.date, l);
+      });
+      let monthTotal = 0;
+      mDateMap.forEach((dayRecs) => {
+        const seenOnDay = new Set<string>();
+        dayRecs.forEach((r) => {
+          if (Array.isArray(r.items) && r.items.length > 0) {
+            r.items.forEach((it) => {
+              const k = it.typeId || it.typeName;
+              if (!seenOnDay.has(k)) {
+                seenOnDay.add(k);
+                monthTotal += 1;
+              }
+            });
+          } else if (r.notes || Number(r.totalCount) > 0) {
+            const k = r.notes || 'general';
+            if (!seenOnDay.has(k)) {
+              seenOnDay.add(k);
+              monthTotal += 1;
+            }
+          }
+        });
       });
       return {
         monthKey: monthPrefix,
@@ -983,6 +1050,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deletePenaltyType,
         resetPenaltyTypesToDefault,
         addPenaltyRecord,
+        bulkAddPenaltyRecords,
         updatePenaltyRecord,
         removeOffenceFromRecord,
         deletePenaltyRecord,
